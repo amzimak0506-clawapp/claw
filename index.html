@@ -310,7 +310,7 @@
             <span class="text-[11px] font-bold bg-amber-200 text-amber-900 px-2 py-0.5 rounded-full">1 幣 = HK$5</span>
           </div>
           <p class="text-xs text-slate-600 mb-3">
-            僅在「未兌幣記錄」點選「確認場主兌幣未入帳」後顯示未兌現數據總和與兌現操作。
+            每次點選「確認場主兌幣未入帳」會將未入帳幣數累加至此處；兌現時按兌現金額 50/50 分帳並扣減未入帳總和。
           </p>
 
           <div id="step3LockedNotice" class="text-xs bg-white border border-amber-200 rounded-xl p-3 text-slate-600 font-semibold">
@@ -572,7 +572,7 @@
       measurementId: "G-RPZDMHX5C1"
     };
 
-    const LOCAL_BACKUP_KEY = "claw_ledger_independent_v50";
+    const LOCAL_BACKUP_KEY = "claw_ledger_independent_v51";
     let authUser = null;
     let currentOperator = localStorage.getItem("claw_operator") || "partnerA";
     let currentView = "landing";
@@ -658,7 +658,7 @@
 
     function loadLocalBackup() {
       try {
-        const raw = localStorage.getItem(LOCAL_BACKUP_KEY) || localStorage.getItem("claw_ledger_independent_v49") || localStorage.getItem("claw_ledger_independent_v48");
+        const raw = localStorage.getItem(LOCAL_BACKUP_KEY) || localStorage.getItem("claw_ledger_independent_v50") || localStorage.getItem("claw_ledger_independent_v49");
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && parsed.ledgers) return parsed;
@@ -997,6 +997,9 @@
         if (machineUnpaidSum > 0 && loc.step3CoinsTotal !== machineUnpaidSum) {
           loc.step3CoinsTotal = machineUnpaidSum;
         }
+        if ((loc.step3CoinsTotal || 0) > 0) {
+          loc.step3ConfirmedUnpaid = true;
+        }
 
         let totalRedeem = 0;
         Object.values(loc.monthlyStats || {}).forEach(bucket => {
@@ -1193,7 +1196,8 @@
       });
 
       const addedCash = unredCoins * COIN_RATE;
-      loc.step3CoinsTotal = (loc.step3CoinsTotal || 0) + unredCoins;
+      const newTotalCoins = (Number(loc.step3CoinsTotal) || 0) + unredCoins;
+      loc.step3CoinsTotal = newTotalCoins;
       loc.step3ConfirmedUnpaid = true;
       resetLocationStep2AndMachines(loc);
       loc.coinSettledLocked = false;
@@ -1207,13 +1211,14 @@
         type: "unpaid_transfer",
         coins: unredCoins,
         cash: addedCash,
+        totalCoinsAfter: newTotalCoins,
         date: dateVal
       });
 
-      addLog(`確認兌幣未入帳 ${unredCoins} 幣 (HK$${addedCash}) 轉至未入帳紀錄，同場已歸零`);
+      addLog(`確認兌幣未入帳 +${unredCoins} 幣 (HK$${addedCash}) 累加至未入帳紀錄（累計 ${newTotalCoins} 幣），同場已歸零`);
       saveState();
       focusStep(3);
-      showToast(`➡️ 已將 ${unredCoins} 幣 (HK$${addedCash}) 轉至兌幣未入帳紀錄`);
+      showToast(`➡️ 已累加 +${unredCoins} 幣，未入帳紀錄現為 ${newTotalCoins} 幣 (HK$${newTotalCoins * COIN_RATE})`);
     }
 
     function choosePaidDirectInStep2() {
@@ -2053,10 +2058,11 @@
           </div>`;
       }
       if (r.type === "unpaid_transfer") {
+        const afterText = typeof r.totalCoinsAfter === "number" ? ` · 累計 ${r.totalCoinsAfter} 幣` : "";
         return `
           <div class="flex justify-between items-center py-1.5 pl-2 pr-1 border-b border-slate-100 last:border-b-0 text-xs text-amber-900">
             <div>
-              <span class="font-bold">📥 確認兌幣未入帳</span> +${r.coins || 0} 幣（HK$ ${formatMoney(r.cash || 0)}）
+              <span class="font-bold">📥 確認兌幣未入帳</span> +${r.coins || 0} 幣（HK$ ${formatMoney(r.cash || 0)}${afterText}）
               <div class="text-[10px] text-slate-400">${r.date || "未填"}</div>
             </div>
             <button onclick="deleteRecord('${m}', '${r.id}')" class="text-rose-600 font-bold px-2 py-0.5 bg-rose-50 rounded">刪除</button>
