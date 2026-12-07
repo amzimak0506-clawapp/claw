@@ -570,6 +570,18 @@
     </main>
   </div>
 
+  <!-- 選擇入機機台彈窗 -->
+  <div id="machinePickerModal" class="hidden fixed inset-0 z-50 bg-slate-950/60 flex items-end sm:items-center justify-center p-4" onclick="if(event.target===this) closeMachinePicker()">
+    <div class="bg-white w-full max-w-md rounded-2xl p-4 shadow-2xl border border-slate-200">
+      <div class="flex justify-between items-center mb-2">
+        <h3 id="machinePickerTitle" class="font-extrabold text-base text-blue-950">🕹️ 選擇要放入哪一台機</h3>
+        <button onclick="closeMachinePicker()" class="text-xs font-bold text-slate-500 bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg">取消</button>
+      </div>
+      <p id="machinePickerSub" class="text-xs text-slate-500 mb-3">請點選目標機台：</p>
+      <div id="machinePickerList" class="space-y-2 max-h-72 overflow-y-auto"></div>
+    </div>
+  </div>
+
   <!-- 置底提示橫幅 -->
   <div id="toastBanner" class="hidden fixed bottom-5 inset-x-4 max-w-lg mx-auto z-50 bg-emerald-600 text-white text-center text-sm font-bold py-2.5 px-4 rounded-xl shadow-lg">
   </div>
@@ -592,7 +604,7 @@
       measurementId: "G-RPZDMHX5C1"
     };
 
-    const LOCAL_BACKUP_KEY = "claw_ledger_independent_v53";
+    const LOCAL_BACKUP_KEY = "claw_ledger_independent_v54";
     let authUser = null;
     let currentOperator = localStorage.getItem("claw_operator") || "partnerA";
     let currentView = "landing";
@@ -606,6 +618,7 @@
     let selectedTransferIds = {};
     let transferFromIdCache = "";
     let transferToIdCache = "";
+    let pendingMachinePickerCallback = null;
 
     function roundMoney(val) {
       return Math.round((Number(val) || 0) * 100) / 100;
@@ -679,6 +692,7 @@
     function loadLocalBackup() {
       try {
         const raw = localStorage.getItem(LOCAL_BACKUP_KEY)
+          || localStorage.getItem("claw_ledger_independent_v53")
           || localStorage.getItem("claw_ledger_independent_v52")
           || localStorage.getItem("claw_ledger_independent_v51")
           || localStorage.getItem("claw_ledger_independent_v50")
@@ -793,6 +807,48 @@
       window._toastTimer = setTimeout(() => {
         el.classList.add("hidden");
       }, isError ? 5000 : 2500);
+    }
+
+    function openMachinePicker({ title, subtitle, machines, currentMachineId, onSelect }) {
+      const modal = document.getElementById("machinePickerModal");
+      const titleEl = document.getElementById("machinePickerTitle");
+      const subEl = document.getElementById("machinePickerSub");
+      const listEl = document.getElementById("machinePickerList");
+      if (!modal || !listEl) return;
+
+      pendingMachinePickerCallback = onSelect;
+      titleEl.textContent = title || "🕹️ 選擇要放入哪一台機";
+      subEl.textContent = subtitle || "請點選目標機台：";
+
+      listEl.innerHTML = "";
+      (machines || []).forEach(m => {
+        const isCurrent = m.id === currentMachineId;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `w-full text-left px-3.5 py-2.5 rounded-xl border text-xs font-bold flex justify-between items-center transition ${
+          isCurrent
+            ? "bg-blue-50 border-blue-500 text-blue-950"
+            : "bg-slate-50 hover:bg-indigo-50 border-slate-200 hover:border-indigo-300 text-slate-800"
+        }`;
+        btn.innerHTML = `
+          <span>🕹️ ${m.name}${m.isFourInOne ? ' <span class="text-indigo-600">[四合一]</span>' : ""}</span>
+          <span class="text-[11px] ${isCurrent ? "text-blue-700" : "text-slate-400"}">${isCurrent ? "目前機台" : "選擇 ➔"}</span>
+        `;
+        btn.onclick = () => {
+          const cb = pendingMachinePickerCallback;
+          closeMachinePicker();
+          if (typeof cb === "function") cb(m);
+        };
+        listEl.appendChild(btn);
+      });
+
+      modal.classList.remove("hidden");
+    }
+
+    function closeMachinePicker() {
+      const modal = document.getElementById("machinePickerModal");
+      if (modal) modal.classList.add("hidden");
+      pendingMachinePickerCallback = null;
     }
 
     function setSyncUI(ok, text) {
@@ -1955,6 +2011,41 @@
       showToast(`✅ 已更新「${item.name}」成本 $${formatMoney(item.cost)}`);
     }
 
+    function changeGoodsMachine(goodsId) {
+      const loc = getCurrentLocation();
+      const item = (loc.goodsList || []).find(g => g.id === goodsId);
+      if (!item) return;
+      const machines = loc.machines || [];
+      if (machines.length === 0) {
+        alert("此分店尚無機台！");
+        return;
+      }
+
+      openMachinePicker({
+        title: `🕹️ 更改「${item.name}」入機機台`,
+        subtitle: `目前狀態：${item.status}${item.machineName ? " · 原機台：" + item.machineName : ""}（${loc.name}）`,
+        machines,
+        currentMachineId: item.machineId,
+        onSelect: (chosenMachine) => {
+          const prevStatus = item.status;
+          const prevMachineName = item.machineName || "";
+          if (prevStatus === "入機" && item.machineId === chosenMachine.id) return;
+
+          item.status = "入機";
+          item.machineId = chosenMachine.id;
+          item.machineName = chosenMachine.name;
+
+          if (prevStatus !== "入機") {
+            addLog(`貨物狀態變更：「${item.name}」${prevStatus} ➔ 入機 ➔ 機台「${chosenMachine.name}」（成本 $${formatMoney(item.cost || 0)} · ${item.owner}）`, loc.name);
+          } else {
+            addLog(`更改入機機台：「${item.name}」${prevMachineName || "未指定"} ➔「${chosenMachine.name}」（成本 $${formatMoney(item.cost || 0)} · ${item.owner}）`, loc.name);
+          }
+          saveState();
+          showToast(`✅ 「${item.name}」已改為放入「${chosenMachine.name}」`);
+        }
+      });
+    }
+
     function cycleGoodsStatus(goodsId, newStatus) {
       const loc = getCurrentLocation();
       const item = (loc.goodsList || []).find(g => g.id === goodsId);
@@ -1965,26 +2056,32 @@
 
       if (newStatus === "入機") {
         const machines = loc.machines || [];
-        let chosenMachine = null;
         if (machines.length > 1) {
-          const optionsText = machines.map((m, i) => `${i + 1}. ${m.name}${m.isFourInOne ? " [四合一]" : ""}`).join("\n");
-          const defaultIdx = Math.max(1, machines.findIndex(m => m.id === item.machineId) + 1);
-          const input = prompt(`請選擇要放入哪一台機（輸入編號 1-${machines.length}）：\n\n${optionsText}`, String(defaultIdx));
-          if (input === null) return;
-          const idx = parseInt(input.trim(), 10) - 1;
-          if (isNaN(idx) || idx < 0 || idx >= machines.length) {
-            alert("請輸入有效的機台編號！");
-            return;
-          }
-          chosenMachine = machines[idx];
-        } else if (machines.length === 1) {
-          chosenMachine = machines[0];
-        }
-
-        if (oldStatus === "入機" && chosenMachine && item.machineId === chosenMachine.id) {
+          openMachinePicker({
+            title: `🕹️ 選擇「${item.name}」要放入哪一台機`,
+            subtitle: `從「${oldStatus}」轉為「入機」（${loc.name}）`,
+            machines,
+            currentMachineId: item.machineId,
+            onSelect: (chosenMachine) => {
+              if (oldStatus === "入機" && item.machineId === chosenMachine.id) return;
+              item.status = "入機";
+              item.machineId = chosenMachine.id;
+              item.machineName = chosenMachine.name;
+              const logText = oldStatus === "入機"
+                ? `更改入機機台：「${item.name}」${oldMachineName || "未指定"} ➔「${chosenMachine.name}」（成本 $${formatMoney(item.cost || 0)} · ${item.owner}）`
+                : `貨物狀態變更：「${item.name}」${oldStatus} ➔ 入機 ➔ 機台「${chosenMachine.name}」（成本 $${formatMoney(item.cost || 0)} · ${item.owner}）`;
+              addLog(logText, loc.name);
+              saveState();
+              showToast(`✅ 已放入「${chosenMachine.name}」`);
+            }
+          });
           return;
         }
 
+        const chosenMachine = machines[0] || null;
+        if (oldStatus === "入機" && chosenMachine && item.machineId === chosenMachine.id) {
+          return;
+        }
         item.status = "入機";
         item.machineId = chosenMachine ? chosenMachine.id : "";
         item.machineName = chosenMachine ? chosenMachine.name : "";
@@ -2565,6 +2662,9 @@
           const machineBadge = (g.status === "入機" && g.machineName)
             ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px]">${g.machineName}</span>`
             : "";
+          const changeMachineBtn = g.status === "入機"
+            ? `<button onclick="changeGoodsMachine('${g.id}')" class="px-1.5 py-0.5 rounded border text-[10px] font-bold bg-indigo-50 text-indigo-800 border-indigo-300">機台</button>`
+            : "";
           return `
             <div class="card !mb-1.5 !p-2.5 border border-slate-200">
               <div class="flex justify-between items-center text-xs gap-1">
@@ -2576,6 +2676,7 @@
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
                   <button onclick="editGoodsItem('${g.id}')" class="px-1.5 py-0.5 rounded border text-[10px] font-bold bg-amber-50 text-amber-800 border-amber-300">改</button>
+                  ${changeMachineBtn}
                   <button onclick="cycleGoodsStatus('${g.id}', '入機')" class="px-1.5 py-0.5 rounded border text-[10px] ${g.status === '入機' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white border-slate-300'}">入</button>
                   <button onclick="cycleGoodsStatus('${g.id}', '貨存')" class="px-1.5 py-0.5 rounded border text-[10px] ${g.status === '貨存' || g.status === '存貨' ? 'bg-blue-600 text-white border-blue-600' : 'bg-white border-slate-300'}">存</button>
                   <button onclick="cycleGoodsStatus('${g.id}', '出貨')" class="px-1.5 py-0.5 rounded border text-[10px] ${g.status === '出貨' ? 'bg-slate-700 text-white border-slate-700' : 'bg-white border-slate-300'}">出</button>
