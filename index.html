@@ -604,7 +604,7 @@
       measurementId: "G-RPZDMHX5C1"
     };
 
-    const LOCAL_BACKUP_KEY = "claw_ledger_independent_v54";
+    const LOCAL_BACKUP_KEY = "claw_ledger_independent_v55";
     let authUser = null;
     let currentOperator = localStorage.getItem("claw_operator") || "partnerA";
     let currentView = "landing";
@@ -692,6 +692,7 @@
     function loadLocalBackup() {
       try {
         const raw = localStorage.getItem(LOCAL_BACKUP_KEY)
+          || localStorage.getItem("claw_ledger_independent_v54")
           || localStorage.getItem("claw_ledger_independent_v53")
           || localStorage.getItem("claw_ledger_independent_v52")
           || localStorage.getItem("claw_ledger_independent_v51")
@@ -2580,10 +2581,6 @@
       (loc.machines || []).forEach(m => {
         coinMSelect.add(new Option(m.name + (m.isFourInOne ? " [四合一]" : ""), m.id));
         const mRoundCoins = Number(m.step2Coins) || 0;
-        const machineGoods = (loc.goodsList || []).filter(g => g.status === "入機" && g.machineId === m.id);
-        const machineGoodsText = machineGoods.length > 0
-          ? `<div class="mt-1.5 text-[11px] text-emerald-800 bg-emerald-50/80 border border-emerald-100 rounded-lg px-2 py-1">入機貨物（${machineGoods.length}件）：${machineGoods.map(g => `${g.name}($${formatMoney(g.cost || 0)}·${g.owner})`).join("、")}</div>`
-          : "";
 
         const div = document.createElement("div");
         div.className = "p-3 rounded-xl bg-slate-50 border border-slate-200";
@@ -2603,8 +2600,7 @@
               <div class="bg-white py-1 rounded border border-slate-200">右上讀數: <strong>${s["右上"] || 0}</strong></div>
               <div class="bg-white py-1 rounded border border-slate-200">左下讀數: <strong>${s["左下"] || 0}</strong></div>
               <div class="bg-white py-1 rounded border border-slate-200">右下讀數: <strong>${s["右下"] || 0}</strong></div>
-            </div>
-            ${machineGoodsText}`;
+            </div>`;
         } else {
           div.innerHTML = `
             <div class="flex justify-between items-center text-xs">
@@ -2614,8 +2610,7 @@
                 <button onclick="deleteMachine('${m.id}')" class="text-[11px] bg-rose-50 border border-rose-200 text-rose-600 px-1.5 py-0.5 rounded">🗑️刪除</button>
               </div>
               <span class="font-bold text-blue-800">本輪巡機：${mRoundCoins} 幣</span>
-            </div>
-            ${machineGoodsText}`;
+            </div>`;
         }
         mContainer.appendChild(div);
       });
