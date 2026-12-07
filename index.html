@@ -374,7 +374,7 @@
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <label class="block text-xs font-bold text-slate-600 mb-1">貨物狀態 / 類型</label>
-                <select id="stockStatusSelect" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 bg-white">
+                <select id="stockStatusSelect" onchange="onStockStatusChange()" class="w-full border border-slate-300 rounded-xl px-3 py-2.5 bg-white">
                   <option value="貨存">📦 貨存（入庫備用）</option>
                   <option value="入機">🕹️ 入機（上架機台）</option>
                   <option value="出貨">🎁 出貨（客人夾出）</option>
@@ -387,6 +387,12 @@
                   <option id="optPartnerB" value="partnerB">Dennis</option>
                 </select>
               </div>
+            </div>
+
+            <div id="stockMachineWrapper" class="hidden bg-emerald-50/70 border border-emerald-200 rounded-xl p-3">
+              <label class="block text-xs font-bold text-emerald-950 mb-1">🕹️ 選擇入機機台（本分店）</label>
+              <select id="stockMachineSelect" class="w-full border border-emerald-300 rounded-xl px-3 py-2 bg-white text-xs font-bold text-slate-800"></select>
+              <p class="text-[11px] text-emerald-800 mt-1">同分店有多台機時，可分開指定這件貨物是放入哪一台機。</p>
             </div>
 
             <div>
@@ -452,7 +458,21 @@
               </div>
               <div>
                 <label class="block text-xs font-bold text-slate-600 mb-1">目標分店</label>
-                <select id="transferToLocSelect" class="w-full border border-slate-300 rounded-xl px-2.5 py-2 bg-white text-xs font-bold"></select>
+                <select id="transferToLocSelect" onchange="onTransferTargetChange()" class="w-full border border-slate-300 rounded-xl px-2.5 py-2 bg-white text-xs font-bold"></select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 mb-3 bg-white border border-indigo-100 rounded-xl p-2.5">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">調入後狀態</label>
+                <select id="transferTargetStatusSelect" onchange="onTransferTargetStatusChange()" class="w-full border border-slate-300 rounded-xl px-2.5 py-2 bg-white text-xs font-bold">
+                  <option value="貨存">📦 貨存（入庫備用）</option>
+                  <option value="入機">🕹️ 入機（上架機台）</option>
+                </select>
+              </div>
+              <div id="transferTargetMachineWrapper" class="hidden">
+                <label class="block text-xs font-bold text-emerald-900 mb-1">目標機台</label>
+                <select id="transferTargetMachineSelect" class="w-full border border-emerald-300 rounded-xl px-2.5 py-2 bg-white text-xs font-bold"></select>
               </div>
             </div>
 
@@ -572,7 +592,7 @@
       measurementId: "G-RPZDMHX5C1"
     };
 
-    const LOCAL_BACKUP_KEY = "claw_ledger_independent_v51";
+    const LOCAL_BACKUP_KEY = "claw_ledger_independent_v53";
     let authUser = null;
     let currentOperator = localStorage.getItem("claw_operator") || "partnerA";
     let currentView = "landing";
@@ -658,7 +678,11 @@
 
     function loadLocalBackup() {
       try {
-        const raw = localStorage.getItem(LOCAL_BACKUP_KEY) || localStorage.getItem("claw_ledger_independent_v50") || localStorage.getItem("claw_ledger_independent_v49");
+        const raw = localStorage.getItem(LOCAL_BACKUP_KEY)
+          || localStorage.getItem("claw_ledger_independent_v52")
+          || localStorage.getItem("claw_ledger_independent_v51")
+          || localStorage.getItem("claw_ledger_independent_v50")
+          || localStorage.getItem("claw_ledger_independent_v49");
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && parsed.ledgers) return parsed;
@@ -704,10 +728,32 @@
           }
           if (typeof l.coinSettledLocked !== "boolean") l.coinSettledLocked = false;
           if (typeof l.step3ConfirmedUnpaid !== "boolean") l.step3ConfirmedUnpaid = false;
-          if (typeof l.step3CoinsTotal !== "number") l.step3CoinsTotal = 0;
+
+          (l.machines || []).forEach(m => {
+            if (typeof m.panelTotal !== "number") m.panelTotal = Number(m.coins) || 0;
+            if (typeof m.lastRedeemedPanel !== "number") m.lastRedeemedPanel = 0;
+            if (typeof m.step2Coins !== "number") m.step2Coins = Number(m.coins) || 0;
+            if (typeof m.unpaidCoins !== "number") m.unpaidCoins = 0;
+            if (!m.slots) m.slots = { "左上": 0, "右上": 0, "左下": 0, "右下": 0 };
+            if (!m.slotLast) m.slotLast = { "左上": 0, "右上": 0, "左下": 0, "右下": 0 };
+          });
+
+          if (typeof l.step3CoinsTotal !== "number") {
+            l.step3CoinsTotal = (l.machines || []).reduce((acc, m) => acc + Math.max(0, Number(m.unpaidCoins) || 0), 0);
+          }
+          l.step3CoinsTotal = Math.max(0, Number(l.step3CoinsTotal) || 0);
+          if (l.step3CoinsTotal > 0) {
+            l.step3ConfirmedUnpaid = true;
+          }
+
           (l.goodsList || []).forEach(g => {
             if (g.owner === "Amzi") g.owner = ledger.partnerA;
             if (g.owner === "Dennis") g.owner = ledger.partnerB;
+            if (g.status === "存貨") g.status = "貨存";
+            if (!g.machineId && g.status === "入機" && (l.machines || []).length > 0) {
+              g.machineId = l.machines[0].id;
+              g.machineName = l.machines[0].name;
+            }
           });
           Object.values(l.monthlyStats || {}).forEach(bucket => {
             (bucket.records || []).forEach(r => {
@@ -716,14 +762,6 @@
                 if (r.owner === "Dennis") r.owner = ledger.partnerB;
               }
             });
-          });
-          (l.machines || []).forEach(m => {
-            if (typeof m.panelTotal !== "number") m.panelTotal = Number(m.coins) || 0;
-            if (typeof m.lastRedeemedPanel !== "number") m.lastRedeemedPanel = 0;
-            if (typeof m.step2Coins !== "number") m.step2Coins = Number(m.coins) || 0;
-            if (typeof m.unpaidCoins !== "number") m.unpaidCoins = 0;
-            if (!m.slots) m.slots = { "左上": 0, "右上": 0, "左下": 0, "右下": 0 };
-            if (!m.slotLast) m.slotLast = { "左上": 0, "右上": 0, "左下": 0, "右下": 0 };
           });
         });
       });
@@ -992,14 +1030,8 @@
         loc.unredeemedCoins = sumCoins;
         loc.unredeemedCash = sumCoins * COIN_RATE;
 
-        const machineUnpaidSum = (loc.machines || []).reduce((acc, m) => acc + Math.max(0, Number(m.unpaidCoins) || 0), 0);
-        if (typeof loc.step3CoinsTotal !== "number") loc.step3CoinsTotal = machineUnpaidSum;
-        if (machineUnpaidSum > 0 && loc.step3CoinsTotal !== machineUnpaidSum) {
-          loc.step3CoinsTotal = machineUnpaidSum;
-        }
-        if ((loc.step3CoinsTotal || 0) > 0) {
-          loc.step3ConfirmedUnpaid = true;
-        }
+        loc.step3CoinsTotal = Math.max(0, Number(loc.step3CoinsTotal) || 0);
+        loc.step3ConfirmedUnpaid = loc.step3CoinsTotal > 0;
 
         let totalRedeem = 0;
         Object.values(loc.monthlyStats || {}).forEach(bucket => {
@@ -1173,7 +1205,7 @@
       });
 
       clearStep1Inputs();
-      addLog(`巡點「${machine.name}」${confirmedCoins} 幣，同場總和 ${totalLocCoins} 幣`);
+      addLog(`巡點「${machine.name}」${confirmedCoins} 幣，同場總和 ${totalLocCoins} 幣`, loc.name);
       saveState();
 
       focusStep(2);
@@ -1188,17 +1220,13 @@
         return;
       }
 
-      (loc.machines || []).forEach(m => {
-        const mc = Math.max(0, Number(m.step2Coins) || 0);
-        if (mc > 0) {
-          m.unpaidCoins = (Number(m.unpaidCoins) || 0) + mc;
-        }
-      });
-
+      const prevUnpaidCoins = Math.max(0, Number(loc.step3CoinsTotal) || 0);
+      const newTotalCoins = prevUnpaidCoins + unredCoins;
       const addedCash = unredCoins * COIN_RATE;
-      const newTotalCoins = (Number(loc.step3CoinsTotal) || 0) + unredCoins;
+
       loc.step3CoinsTotal = newTotalCoins;
       loc.step3ConfirmedUnpaid = true;
+      (loc.machines || []).forEach(m => { m.unpaidCoins = 0; });
       resetLocationStep2AndMachines(loc);
       loc.coinSettledLocked = false;
 
@@ -1211,14 +1239,15 @@
         type: "unpaid_transfer",
         coins: unredCoins,
         cash: addedCash,
+        prevCoins: prevUnpaidCoins,
         totalCoinsAfter: newTotalCoins,
         date: dateVal
       });
 
-      addLog(`確認兌幣未入帳 +${unredCoins} 幣 (HK$${addedCash}) 累加至未入帳紀錄（累計 ${newTotalCoins} 幣），同場已歸零`);
+      addLog(`確認兌幣未入帳：原 ${prevUnpaidCoins} 幣 + ${unredCoins} 幣 = ${newTotalCoins} 幣 (HK$${newTotalCoins * COIN_RATE})，同場已歸零`, loc.name);
       saveState();
       focusStep(3);
-      showToast(`➡️ 已累加 +${unredCoins} 幣，未入帳紀錄現為 ${newTotalCoins} 幣 (HK$${newTotalCoins * COIN_RATE})`);
+      showToast(`➡️ ${prevUnpaidCoins} + ${unredCoins} = ${newTotalCoins} 幣 (HK$${newTotalCoins * COIN_RATE})`);
     }
 
     function choosePaidDirectInStep2() {
@@ -1250,7 +1279,7 @@
       resetLocationStep2AndMachines(loc);
       loc.coinSettledLocked = false;
       clearStep1Inputs();
-      addLog(`確認兌幣已入帳 HK$${formatMoney(cash)} (${unredCoins}幣)，${ledger.partnerA} $${formatMoney(shareA)} / ${ledger.partnerB} $${formatMoney(shareB)} 50/50分帳並歸零`);
+      addLog(`確認兌幣已入帳 HK$${formatMoney(cash)} (${unredCoins}幣)，${ledger.partnerA} $${formatMoney(shareA)} / ${ledger.partnerB} $${formatMoney(shareB)} 50/50分帳並歸零`, loc.name);
       saveState();
       showToast(`✅ 兌幣 HK$${formatMoney(cash)} 已 50/50 分帳（各 $${formatMoney(shareA)}）`);
     }
@@ -1260,7 +1289,7 @@
       const box = document.getElementById("outstandingPreviewBox");
       if (!box) return;
 
-      const totalStep3Coins = loc.step3CoinsTotal || 0;
+      const totalStep3Coins = Math.max(0, Number(loc.step3CoinsTotal) || 0);
       const totalStep3Cash = roundMoney(totalStep3Coins * COIN_RATE);
       const rawInput = document.getElementById("redeemCashInput").value;
 
@@ -1290,7 +1319,7 @@
     function confirmStep3Redeem() {
       const loc = getCurrentLocation();
       const ledger = getCurrentLedger();
-      const totalStep3Coins = loc.step3CoinsTotal || 0;
+      const totalStep3Coins = Math.max(0, Number(loc.step3CoinsTotal) || 0);
       const totalStep3Cash = roundMoney(totalStep3Coins * COIN_RATE);
 
       if (!loc.step3ConfirmedUnpaid || totalStep3Coins <= 0) {
@@ -1312,29 +1341,9 @@
       const outstandingCash = roundMoney(Math.max(0, totalStep3Cash - cashPaid));
       const outstandingCoins = Math.max(0, totalStep3Coins - paidCoins);
 
-      let remainingToDeduct = paidCoins;
-      const machinesWithUnpaid = (loc.machines || []).filter(m => (Number(m.unpaidCoins) || 0) > 0);
-      machinesWithUnpaid.forEach((m, idx) => {
-        const curU = Number(m.unpaidCoins) || 0;
-        if (remainingToDeduct <= 0) return;
-        if (idx === machinesWithUnpaid.length - 1 || outstandingCoins === 0) {
-          const take = Math.min(curU, remainingToDeduct);
-          m.unpaidCoins = Math.max(0, curU - take);
-          remainingToDeduct -= take;
-        } else {
-          const share = Math.min(curU, Math.floor((curU / totalStep3Coins) * paidCoins));
-          m.unpaidCoins = Math.max(0, curU - share);
-          remainingToDeduct -= share;
-        }
-      });
-      if (outstandingCoins === 0) {
-        (loc.machines || []).forEach(m => { m.unpaidCoins = 0; });
-      }
-
       loc.step3CoinsTotal = outstandingCoins;
-      if (outstandingCoins <= 0) {
-        loc.step3ConfirmedUnpaid = false;
-      }
+      loc.step3ConfirmedUnpaid = outstandingCoins > 0;
+      (loc.machines || []).forEach(m => { m.unpaidCoins = 0; });
 
       const mBucket = ensureMonthlyBucket(loc, monthKey);
       mBucket.records = mBucket.records || [];
@@ -1355,7 +1364,7 @@
       document.getElementById("redeemNoteInput").value = "";
       clearStep1Inputs();
 
-      addLog(`確認兌現 HK$${formatMoney(cashPaid)}（${ledger.partnerA} $${formatMoney(shareA)} / ${ledger.partnerB} $${formatMoney(shareB)} 50/50分帳），未入帳剩餘 ${outstandingCoins} 幣`);
+      addLog(`確認兌現 HK$${formatMoney(cashPaid)}（${ledger.partnerA} $${formatMoney(shareA)} / ${ledger.partnerB} $${formatMoney(shareB)} 50/50分帳），未入帳剩餘 ${outstandingCoins} 幣`, loc.name);
       saveState();
 
       if (outstandingCash > 0) {
@@ -1385,8 +1394,8 @@
       if (btnPaid) btnPaid.disabled = !hasPending;
       if (btnUnpaid) btnUnpaid.disabled = !hasPending;
 
-      const step3TotalCoins = loc.step3CoinsTotal || 0;
-      const showStep3Data = !!loc.step3ConfirmedUnpaid && step3TotalCoins > 0;
+      const step3TotalCoins = Math.max(0, Number(loc.step3CoinsTotal) || 0);
+      const showStep3Data = step3TotalCoins > 0;
       if (step3Notice) step3Notice.classList.toggle("hidden", showStep3Data);
       if (step3Panel) step3Panel.classList.toggle("hidden", !showStep3Data);
 
@@ -1397,6 +1406,7 @@
 
     function handlePartnerClick(partnerKey) {
       const ledger = getCurrentLedger();
+      const loc = getCurrentLocation();
       const currentName = partnerKey === "partnerA" ? ledger.partnerA : ledger.partnerB;
 
       if (currentOperator === partnerKey) {
@@ -1407,6 +1417,7 @@
         if (partnerKey === "partnerA") ledger.partnerA = trimmed;
         else ledger.partnerB = trimmed;
 
+        addLog(`更改台主名稱：「${currentName}」➔「${trimmed}」`, loc ? loc.name : "");
         saveState();
         showToast(`✅ 名稱已更新為「${trimmed}」`);
       } else {
@@ -1431,6 +1442,32 @@
         if (btnD) btnD.className = "px-2.5 py-1 rounded-lg font-bold bg-white text-blue-950 shadow";
         if (btnA) btnA.className = "px-2.5 py-1 rounded-lg font-bold text-blue-200 hover:bg-blue-800/50";
       }
+    }
+
+    function onStockStatusChange() {
+      const status = document.getElementById("stockStatusSelect").value;
+      const wrapper = document.getElementById("stockMachineWrapper");
+      if (!wrapper) return;
+      wrapper.classList.toggle("hidden", status !== "入機");
+      if (status === "入機") {
+        populateMachineSelect("stockMachineSelect", getCurrentLocation());
+      }
+    }
+
+    function populateMachineSelect(selectId, loc, selectedId) {
+      const sel = document.getElementById(selectId);
+      if (!sel || !loc) return;
+      const prev = selectedId || sel.value;
+      sel.innerHTML = "";
+      const machines = loc.machines || [];
+      if (machines.length === 0) {
+        sel.add(new Option("（此分店尚無機台，預設入機）", ""));
+        return;
+      }
+      machines.forEach(m => {
+        const label = m.name + (m.isFourInOne ? " [四合一]" : "");
+        sel.add(new Option(label, m.id, false, m.id === prev));
+      });
     }
 
     function setGoodsFilter(mode) {
@@ -1473,9 +1510,29 @@
         }
       });
       if (tab === "stock") {
+        onStockStatusChange();
+        onTransferTargetStatusChange();
         syncTransferSelectors();
         renderTransferCandidates();
       }
+    }
+
+    function onTransferTargetStatusChange() {
+      const targetStatusSel = document.getElementById("transferTargetStatusSelect");
+      const machineWrapper = document.getElementById("transferTargetMachineWrapper");
+      const toSel = document.getElementById("transferToLocSelect");
+      if (!targetStatusSel || !machineWrapper || !toSel) return;
+      const isInMachine = targetStatusSel.value === "入機";
+      machineWrapper.classList.toggle("hidden", !isInMachine);
+      if (isInMachine) {
+        const ledger = getCurrentLedger();
+        const toLoc = ledger.locations[toSel.value];
+        populateMachineSelect("transferTargetMachineSelect", toLoc);
+      }
+    }
+
+    function onTransferTargetChange() {
+      onTransferTargetStatusChange();
     }
 
     function syncTransferSelectors() {
@@ -1503,6 +1560,7 @@
         fromSel.add(new Option(l.name, id, false, id === transferFromIdCache));
         toSel.add(new Option(l.name, id, false, id === transferToIdCache));
       });
+      onTransferTargetStatusChange();
     }
 
     function onTransferSourceChange() {
@@ -1519,6 +1577,7 @@
         }
       }
       selectedTransferIds = {};
+      onTransferTargetStatusChange();
       renderTransferCandidates();
     }
 
@@ -1553,13 +1612,14 @@
 
       listEl.innerHTML = candidates.map(g => {
         const checked = !!selectedTransferIds[g.id];
+        const mInfo = (g.status === "入機" && g.machineName) ? ` · ${g.machineName}` : "";
         return `
           <label class="flex items-center justify-between p-2 rounded-lg border ${checked ? 'border-indigo-400 bg-indigo-50/70' : 'border-slate-200 bg-white'} cursor-pointer">
             <div class="flex items-center gap-2">
               <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleTransferItem('${g.id}')" class="w-4 h-4 accent-indigo-700" />
               <div>
                 <span class="font-bold text-slate-800">${g.name}</span>
-                <span class="text-[11px] text-slate-500">· ${g.owner} · 成本 $${formatMoney(g.cost || 0)}</span>
+                <span class="text-[11px] text-slate-500">· ${g.owner} · 成本 $${formatMoney(g.cost || 0)}${mInfo}</span>
               </div>
             </div>
             <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${g.status === '入機' ? 'bg-emerald-100 text-emerald-800' : 'bg-blue-100 text-blue-800'}">${g.status}</span>
@@ -1592,6 +1652,13 @@
         return;
       }
 
+      const targetStatus = document.getElementById("transferTargetStatusSelect").value || "貨存";
+      let targetMachine = null;
+      if (targetStatus === "入機") {
+        const mSel = document.getElementById("transferTargetMachineSelect");
+        targetMachine = (toLoc.machines || []).find(m => m.id === (mSel ? mSel.value : "")) || (toLoc.machines || [])[0] || null;
+      }
+
       const movingIdSet = new Set(movingItems.map(g => g.id));
       fromLoc.goodsList = (fromLoc.goodsList || []).filter(g => !movingIdSet.has(g.id));
 
@@ -1600,15 +1667,18 @@
         toLoc.goodsList.unshift({
           ...item,
           id: "g_tr_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-          status: item.status === "入機" ? "貨存" : item.status,
+          status: targetStatus,
+          machineId: targetStatus === "入機" && targetMachine ? targetMachine.id : "",
+          machineName: targetStatus === "入機" && targetMachine ? targetMachine.name : "",
           date: getTodayStr()
         });
       });
 
       selectedTransferIds = {};
-      const namesPreview = movingItems.map(i => i.name).slice(0, 3).join("、");
+      const namesPreview = movingItems.map(i => `${i.name}($${formatMoney(i.cost || 0)}·${i.owner})`).slice(0, 3).join("、");
       const suffix = movingItems.length > 3 ? `等 ${movingItems.length} 件` : `（${movingItems.length} 件）`;
-      addLog(`同帳戶調貨：從「${fromLoc.name}」調往「${toLoc.name}」${namesPreview}${suffix}`);
+      const machineSuffix = targetStatus === "入機" && targetMachine ? ` ➔ 入機【${targetMachine.name}】` : ` ➔ 【${targetStatus}】`;
+      addLog(`跨店調貨：從「${fromLoc.name}」調往「${toLoc.name}」${namesPreview}${suffix}${machineSuffix}`, toLoc.name);
       saveState();
       showToast(`✅ 已從「${fromLoc.name}」調撥 ${movingItems.length} 件至「${toLoc.name}」`);
     }
@@ -1674,9 +1744,11 @@
 
     function renameCurrentLocation() {
       const loc = getCurrentLocation();
+      const oldName = loc.name;
       const newName = prompt("請輸入新的場地名稱：", loc.name);
-      if (!newName || !newName.trim() || newName.trim() === loc.name) return;
+      if (!newName || !newName.trim() || newName.trim() === oldName) return;
       loc.name = newName.trim();
+      addLog(`分店改名：「${oldName}」➔「${loc.name}」`, loc.name);
       saveState();
       showToast("✅ 場地名稱已更新");
     }
@@ -1689,10 +1761,13 @@
         return;
       }
       const loc = getCurrentLocation();
+      const deletedName = loc.name;
       if (!confirm(`⚠️ 確定要刪除場地「${loc.name}」嗎？`)) return;
 
       delete ledger.locations[ledger.currentLocationId];
       ledger.currentLocationId = Object.keys(ledger.locations)[0];
+      const nextLoc = getCurrentLocation();
+      addLog(`刪除分店「${deletedName}」`, nextLoc ? nextLoc.name : "");
       saveState();
       showToast("✅ 場地已刪除");
     }
@@ -1719,6 +1794,7 @@
         ]
       };
       ledger.currentLocationId = id;
+      addLog(`新增分店「${name.trim()}」`, name.trim());
       saveState();
       showToast("✅ 新場地已建立");
     }
@@ -1740,6 +1816,7 @@
         slots: { "左上": 0, "右上": 0, "左下": 0, "右下": 0 },
         slotLast: { "左上": 0, "右上": 0, "左下": 0, "右下": 0 }
       });
+      addLog(`新增${isFour ? "四合一迷你機" : "機台"}「${name.trim()}」`, loc.name);
       saveState();
       showToast("✅ 新機台已新增");
     }
@@ -1748,9 +1825,14 @@
       const loc = getCurrentLocation();
       const m = loc.machines.find(item => item.id === machineId);
       if (!m) return;
+      const oldName = m.name;
       const newName = prompt("請輸入新的機台名稱：", m.name);
-      if (!newName || !newName.trim() || newName.trim() === m.name) return;
+      if (!newName || !newName.trim() || newName.trim() === oldName) return;
       m.name = newName.trim();
+      (loc.goodsList || []).forEach(g => {
+        if (g.machineId === m.id) g.machineName = m.name;
+      });
+      addLog(`機台改名：「${oldName}」➔「${m.name}」`, loc.name);
       saveState();
       showToast("✅ 機台名稱已更新");
     }
@@ -1762,6 +1844,7 @@
       if (!confirm(`⚠️ 確定要刪除機台「${m.name}」嗎？`)) return;
 
       loc.machines = loc.machines.filter(item => item.id !== machineId);
+      addLog(`刪除機台「${m.name}」`, loc.name);
       saveState();
       showToast("✅ 機台已刪除");
     }
@@ -1778,19 +1861,27 @@
       if (!confirm("確定要刪除/取消這筆紀錄嗎？")) return;
       const loc = getCurrentLocation();
       const bucket = loc.monthlyStats[monthKey];
+      let deletedDesc = "紀錄";
       if (bucket && bucket.records) {
         const target = bucket.records.find(r => r.id === recordId);
-        if (target && target.type === "unpaid_transfer") {
-          loc.step3CoinsTotal = Math.max(0, (loc.step3CoinsTotal || 0) - (target.coins || 0));
-          if ((loc.step3CoinsTotal || 0) <= 0) {
-            loc.step3ConfirmedUnpaid = false;
-            (loc.machines || []).forEach(m => { m.unpaidCoins = 0; });
+        if (target) {
+          if (target.type === "unpaid_transfer") {
+            deletedDesc = `未入帳紀錄 +${target.coins || 0} 幣`;
+            loc.step3CoinsTotal = Math.max(0, (Number(loc.step3CoinsTotal) || 0) - (Number(target.coins) || 0));
+            loc.step3ConfirmedUnpaid = loc.step3CoinsTotal > 0;
+          } else if (target.type === "redeem") {
+            deletedDesc = `兌現結算 HK$${formatMoney(target.cash || 0)}`;
+          } else if (target.type === "inspect") {
+            deletedDesc = `巡點紀錄 [${target.machineName || "機台"}] ${target.coins || 0} 幣`;
+          } else {
+            deletedDesc = `收入紀錄 ${target.owner || ""} $${formatMoney(target.cash || 0)}`;
           }
         }
         bucket.records = bucket.records.filter(r => r.id !== recordId);
         if (bucket.records.length === 0) delete loc.monthlyStats[monthKey];
       }
       loc.coinSettledLocked = false;
+      addLog(`刪除${monthKey} ${deletedDesc}`, loc.name);
       saveState();
       showToast("✅ 紀錄已刪除，數據已重新計算");
     }
@@ -1804,6 +1895,17 @@
       const name = document.getElementById("stockNoteInput").value.trim() || "未命名貨物";
       const cost = roundMoney(parseFloat(document.getElementById("stockCostInput").value) || 0);
 
+      let machineId = "";
+      let machineName = "";
+      if (status === "入機") {
+        const mSel = document.getElementById("stockMachineSelect");
+        const chosenM = (loc.machines || []).find(m => m.id === (mSel ? mSel.value : "")) || (loc.machines || [])[0] || null;
+        if (chosenM) {
+          machineId = chosenM.id;
+          machineName = chosenM.name;
+        }
+      }
+
       loc.goodsList = loc.goodsList || [];
       loc.goodsList.unshift({
         id: "g_" + Date.now(),
@@ -1811,14 +1913,18 @@
         qty: 1,
         cost,
         status,
+        machineId,
+        machineName,
         owner: ownerName,
         date: getTodayStr()
       });
 
       document.getElementById("stockNoteInput").value = "";
       document.getElementById("stockCostInput").value = "";
+      const mText = status === "入機" && machineName ? ` · 機台：${machineName}` : "";
+      addLog(`新增【${status}】「${name}」（成本 $${formatMoney(cost)} · ${ownerName}${mText}）`, loc.name);
       saveState();
-      showToast(`✅ 已新增「${name}」(${ownerName})`);
+      showToast(`✅ 已新增「${name}」(${ownerName})${machineName ? " ➔ " + machineName : ""}`);
     }
 
     function editGoodsItem(goodsId) {
@@ -1826,11 +1932,14 @@
       const item = (loc.goodsList || []).find(g => g.id === goodsId);
       if (!item) return;
 
-      const newName = prompt("請輸入新的貨物名稱：", item.name || "");
+      const oldName = item.name || "未命名貨物";
+      const oldCost = roundMoney(item.cost || 0);
+
+      const newName = prompt("請輸入新的貨物名稱：", oldName);
       if (newName === null) return;
       const trimmedName = newName.trim() || "未命名貨物";
 
-      const rawCost = prompt("請輸入新的成本 (HK$)：", formatMoney(item.cost || 0));
+      const rawCost = prompt("請輸入新的成本 (HK$)：", formatMoney(oldCost));
       if (rawCost === null) return;
       const parsedCost = parseFloat(rawCost);
       if (rawCost.trim() === "" || isNaN(parsedCost) || parsedCost < 0) {
@@ -1840,6 +1949,8 @@
 
       item.name = trimmedName;
       item.cost = roundMoney(parsedCost);
+      const mText = item.status === "入機" && item.machineName ? ` · 機台：${item.machineName}` : "";
+      addLog(`修改貨物【${item.status}】「${oldName}」➔「${item.name}」（成本 $${formatMoney(oldCost)} ➔ $${formatMoney(item.cost)} · ${item.owner}${mText}）`, loc.name);
       saveState();
       showToast(`✅ 已更新「${item.name}」成本 $${formatMoney(item.cost)}`);
     }
@@ -1847,9 +1958,51 @@
     function cycleGoodsStatus(goodsId, newStatus) {
       const loc = getCurrentLocation();
       const item = (loc.goodsList || []).find(g => g.id === goodsId);
-      if (!item || item.status === newStatus) return;
+      if (!item) return;
 
+      const oldStatus = item.status;
+      const oldMachineName = item.machineName || "";
+
+      if (newStatus === "入機") {
+        const machines = loc.machines || [];
+        let chosenMachine = null;
+        if (machines.length > 1) {
+          const optionsText = machines.map((m, i) => `${i + 1}. ${m.name}${m.isFourInOne ? " [四合一]" : ""}`).join("\n");
+          const defaultIdx = Math.max(1, machines.findIndex(m => m.id === item.machineId) + 1);
+          const input = prompt(`請選擇要放入哪一台機（輸入編號 1-${machines.length}）：\n\n${optionsText}`, String(defaultIdx));
+          if (input === null) return;
+          const idx = parseInt(input.trim(), 10) - 1;
+          if (isNaN(idx) || idx < 0 || idx >= machines.length) {
+            alert("請輸入有效的機台編號！");
+            return;
+          }
+          chosenMachine = machines[idx];
+        } else if (machines.length === 1) {
+          chosenMachine = machines[0];
+        }
+
+        if (oldStatus === "入機" && chosenMachine && item.machineId === chosenMachine.id) {
+          return;
+        }
+
+        item.status = "入機";
+        item.machineId = chosenMachine ? chosenMachine.id : "";
+        item.machineName = chosenMachine ? chosenMachine.name : "";
+        const mDesc = item.machineName ? ` ➔ 機台「${item.machineName}」` : "";
+        addLog(`貨物狀態變更：「${item.name}」${oldStatus} ➔ 入機${mDesc}（成本 $${formatMoney(item.cost || 0)} · ${item.owner}）`, loc.name);
+        saveState();
+        showToast(`✅ 已切換為【入機${item.machineName ? " · " + item.machineName : ""}】`);
+        return;
+      }
+
+      if (oldStatus === newStatus) return;
       item.status = newStatus;
+      if (newStatus !== "入機") {
+        item.machineId = "";
+        item.machineName = "";
+      }
+      const fromM = oldStatus === "入機" && oldMachineName ? `（原機台：${oldMachineName}）` : "";
+      addLog(`貨物狀態變更：「${item.name}」${oldStatus}${fromM} ➔ 【${newStatus}】（成本 $${formatMoney(item.cost || 0)} · ${item.owner}）`, loc.name);
       saveState();
       showToast(`✅ 已切換為【${newStatus}】`);
     }
@@ -1857,7 +2010,12 @@
     function deleteGoodsItem(goodsId) {
       if (!confirm("確定刪除此筆貨物紀錄嗎？")) return;
       const loc = getCurrentLocation();
+      const target = (loc.goodsList || []).find(g => g.id === goodsId);
       loc.goodsList = (loc.goodsList || []).filter(g => g.id !== goodsId);
+      if (target) {
+        const mText = target.status === "入機" && target.machineName ? ` · 機台：${target.machineName}` : "";
+        addLog(`刪除貨物【${target.status}】「${target.name}」（成本 $${formatMoney(target.cost || 0)} · ${target.owner}${mText}）`, loc.name);
+      }
       saveState();
     }
 
@@ -1886,6 +2044,16 @@
       freshL.id = ledger.id;
       freshL.partnerA = ledger.partnerA;
       freshL.partnerB = ledger.partnerB;
+      freshL.logs.unshift({
+        id: Date.now(),
+        time: (() => {
+          const now = new Date();
+          return `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+        })(),
+        operator: currentOperator === "partnerA" ? ledger.partnerA : ledger.partnerB,
+        locationName: "全帳戶",
+        text: `[全帳戶] 已清空帳戶「${ledger.name}」並重新開始`
+      });
       appState.ledgers[ledger.id] = freshL;
 
       saveState();
@@ -1974,6 +2142,7 @@
               }
 
               if (name || cost > 0) {
+                const defaultMachine = (status === "入機" && (loc.machines || []).length > 0) ? loc.machines[0] : null;
                 loc.goodsList.push({
                   id: "g_ex_" + idx + "_" + Date.now(),
                   owner: owner,
@@ -1981,6 +2150,8 @@
                   qty: 1,
                   cost: cost,
                   status: status,
+                  machineId: defaultMachine ? defaultMachine.id : "",
+                  machineName: defaultMachine ? defaultMachine.name : "",
                   date: getTodayStr()
                 });
                 totalImportedGoods++;
@@ -2019,7 +2190,7 @@
             });
           }
 
-          addLog(`上傳 Excel 檔案 (${file.name})：成功匯入 ${totalImportedGoods} 筆貨物與 ${totalImportedIncome} 筆舊帳收入`);
+          addLog(`匯入 Excel (${file.name})：${totalImportedGoods} 筆貨物、${totalImportedIncome} 筆舊帳收入`, loc.name);
           saveState();
           showToast(`✅ 成功匯入 Excel！舊帳紀錄維持不變。`);
           event.target.value = "";
@@ -2030,20 +2201,21 @@
       reader.readAsArrayBuffer(file);
     }
 
-    function addLog(text) {
+    function addLog(text, explicitLocationName) {
       const now = new Date();
       const timeStr = `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
       const ledger = getCurrentLedger();
       const loc = getCurrentLocation();
+      const locationName = explicitLocationName || (loc ? loc.name : "未指定分店");
       ledger.logs = ledger.logs || [];
       ledger.logs.unshift({
         id: Date.now(),
         time: timeStr,
         operator: currentOperator === "partnerA" ? ledger.partnerA : ledger.partnerB,
-        locationName: loc ? loc.name : "",
+        locationName,
         text
       });
-      if (ledger.logs.length > 100) ledger.logs.length = 100;
+      if (ledger.logs.length > 120) ledger.logs.length = 120;
     }
 
     function renderRecordItemHtml(m, r) {
@@ -2201,7 +2373,7 @@
       const partnerBProfit = roundMoney(partnerBInc - partnerBTotalCost);
       const totalAllInc = roundMoney(partnerAInc + partnerBInc);
 
-      const unpaidCoins = loc.step3CoinsTotal || 0;
+      const unpaidCoins = Math.max(0, Number(loc.step3CoinsTotal) || 0);
       const unpaidCash = unpaidCoins * COIN_RATE;
 
       document.getElementById("statCoins").textContent = `${loc.unredeemedCoins || 0} 幣`;
@@ -2277,6 +2449,7 @@
         });
         const lAProfit = roundMoney(lAInc - lACost);
         const lBProfit = roundMoney(lBInc - lBCost);
+        const lStep3Coins = Math.max(0, Number(l.step3CoinsTotal) || 0);
 
         const wrapper = document.createElement("div");
         wrapper.className = "py-3 border-b border-slate-100 last:border-b-0";
@@ -2289,7 +2462,7 @@
                   ${isExpanded ? "▲ 收起月覽" : "▼ 展開月覽"}
                 </button>
               </div>
-              <div class="text-slate-500 text-[11px]">庫存 ${l.stockCount || 0} 隻 · 未兌 ${getLocationStep2Sum(l)} 幣 · 未入帳 ${l.step3CoinsTotal || 0} 幣 (HK$${(l.step3CoinsTotal || 0) * COIN_RATE})</div>
+              <div class="text-slate-500 text-[11px]">庫存 ${l.stockCount || 0} 隻 · 未兌 ${getLocationStep2Sum(l)} 幣 · 未入帳 ${lStep3Coins} 幣 (HK$${lStep3Coins * COIN_RATE})</div>
             </div>
             <div class="text-right text-xs space-y-0.5">
               <div><strong class="text-blue-900">${ledger.partnerA}利潤 :</strong> <span class="font-extrabold text-emerald-700">$${formatMoney(lAProfit)}</span></div>
@@ -2310,6 +2483,10 @@
       (loc.machines || []).forEach(m => {
         coinMSelect.add(new Option(m.name + (m.isFourInOne ? " [四合一]" : ""), m.id));
         const mRoundCoins = Number(m.step2Coins) || 0;
+        const machineGoods = (loc.goodsList || []).filter(g => g.status === "入機" && g.machineId === m.id);
+        const machineGoodsText = machineGoods.length > 0
+          ? `<div class="mt-1.5 text-[11px] text-emerald-800 bg-emerald-50/80 border border-emerald-100 rounded-lg px-2 py-1">入機貨物（${machineGoods.length}件）：${machineGoods.map(g => `${g.name}($${formatMoney(g.cost || 0)}·${g.owner})`).join("、")}</div>`
+          : "";
 
         const div = document.createElement("div");
         div.className = "p-3 rounded-xl bg-slate-50 border border-slate-200";
@@ -2329,7 +2506,8 @@
               <div class="bg-white py-1 rounded border border-slate-200">右上讀數: <strong>${s["右上"] || 0}</strong></div>
               <div class="bg-white py-1 rounded border border-slate-200">左下讀數: <strong>${s["左下"] || 0}</strong></div>
               <div class="bg-white py-1 rounded border border-slate-200">右下讀數: <strong>${s["右下"] || 0}</strong></div>
-            </div>`;
+            </div>
+            ${machineGoodsText}`;
         } else {
           div.innerHTML = `
             <div class="flex justify-between items-center text-xs">
@@ -2339,7 +2517,8 @@
                 <button onclick="deleteMachine('${m.id}')" class="text-[11px] bg-rose-50 border border-rose-200 text-rose-600 px-1.5 py-0.5 rounded">🗑️刪除</button>
               </div>
               <span class="font-bold text-blue-800">本輪巡機：${mRoundCoins} 幣</span>
-            </div>`;
+            </div>
+            ${machineGoodsText}`;
         }
         mContainer.appendChild(div);
       });
@@ -2361,6 +2540,8 @@
         updatePrevReadingInfo(activeM, loc);
       }
 
+      onStockStatusChange();
+
       const rawGoodsList = loc.goodsList || [];
       const filteredGoods = rawGoodsList.filter(g => {
         if (goodsFilterMode === "IN_MACHINE") return g.status === "入機";
@@ -2381,11 +2562,15 @@
           const statusBadge = g.status === "入機"
             ? "bg-emerald-100 text-emerald-800"
             : (g.status === "貨存" || g.status === "存貨" ? "bg-blue-100 text-blue-800" : "bg-slate-200 text-slate-700");
+          const machineBadge = (g.status === "入機" && g.machineName)
+            ? `<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px]">${g.machineName}</span>`
+            : "";
           return `
             <div class="card !mb-1.5 !p-2.5 border border-slate-200">
               <div class="flex justify-between items-center text-xs gap-1">
                 <div class="font-bold text-slate-800 flex flex-wrap items-center gap-1.5">
                   <span class="px-1.5 py-0.5 rounded ${statusBadge}">${g.status}</span>
+                  ${machineBadge}
                   <span>${g.name}</span>
                   <span class="text-slate-500">· 成本 $${formatMoney(g.cost || 0)} · ${g.owner}</span>
                 </div>
@@ -2414,15 +2599,18 @@
       renderTransferCandidates();
 
       const logsDiv = document.getElementById("recentLogs");
-      logsDiv.innerHTML = (ledger.logs || []).slice(0, 15).map(log => `
-        <div class="py-2 flex justify-between items-start gap-2">
-          <div>
-            <span class="inline-block px-1.5 py-0.5 rounded bg-blue-100 text-blue-900 font-bold mr-1">${log.operator}</span>
-            <span class="text-slate-700">${log.text}</span>
-          </div>
-          <span class="text-slate-400 whitespace-nowrap">${log.time}</span>
-        </div>
-      `).join("") || `<div class="py-4 text-center text-slate-400">尚無紀錄</div>`;
+      logsDiv.innerHTML = (ledger.logs || []).slice(0, 20).map(log => {
+        const locLabel = log.locationName ? `[${log.locationName}] ` : "";
+        return `
+          <div class="py-2 flex justify-between items-start gap-2">
+            <div>
+              <span class="inline-block px-1.5 py-0.5 rounded bg-blue-100 text-blue-900 font-bold mr-1">${log.operator}</span>
+              <span class="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-bold mr-1">${locLabel.trim()}</span>
+              <span class="text-slate-700">${log.text}</span>
+            </div>
+            <span class="text-slate-400 whitespace-nowrap">${log.time}</span>
+          </div>`;
+      }).join("") || `<div class="py-4 text-center text-slate-400">尚無紀錄</div>`;
     }
 
     function renderAll() {
