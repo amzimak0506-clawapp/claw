@@ -727,13 +727,12 @@
           ledgers: { [SHARED_LEDGER_ID]: defaultL }
         };
       }
-      if (!data.currentLedgerId || !data.ledgers[data.currentLedgerId]) {
-        data.currentLedgerId = data.ledgers[SHARED_LEDGER_ID]
-          ? SHARED_LEDGER_ID
-          : Object.keys(data.ledgers)[0];
-      } else if (data.ledgers[SHARED_LEDGER_ID]) {
-        data.currentLedgerId = SHARED_LEDGER_ID;
+      if (!data.ledgers[SHARED_LEDGER_ID]) {
+        const placeholderL = getDefaultLedger("Dennis & Amzi 夾娃娃合夥");
+        placeholderL.id = SHARED_LEDGER_ID;
+        data.ledgers[SHARED_LEDGER_ID] = placeholderL;
       }
+      data.currentLedgerId = SHARED_LEDGER_ID;
       Object.values(data.ledgers).forEach(ledger => {
         if (!ledger.partnerA) ledger.partnerA = "Amzi";
         if (!ledger.partnerB) ledger.partnerB = "Dennis";
