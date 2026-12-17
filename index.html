@@ -590,6 +590,7 @@
 
   <script>
     const COIN_RATE = 5; // 1幣 = HK$5
+    const SHARED_LEDGER_ID = "ledger_1794999249164";
 
     window.onerror = function(msg, url, line) {
       const el = document.getElementById("landingSyncStatus");
@@ -704,13 +705,14 @@
           || localStorage.getItem("claw_ledger_independent_v49");
         if (raw) {
           const parsed = JSON.parse(raw);
-          if (parsed && parsed.ledgers) return parsed;
+          if (parsed && parsed.ledgers) return normalizeState(parsed);
         }
       } catch (e) {}
       const defaultL = getDefaultLedger("Dennis & Amzi 夾娃娃合夥");
+      defaultL.id = SHARED_LEDGER_ID;
       return {
-        currentLedgerId: defaultL.id,
-        ledgers: { [defaultL.id]: defaultL }
+        currentLedgerId: SHARED_LEDGER_ID,
+        ledgers: { [SHARED_LEDGER_ID]: defaultL }
       };
     }
 
@@ -719,13 +721,18 @@
     function normalizeState(data) {
       if (!data || !data.ledgers) {
         const defaultL = getDefaultLedger("Dennis & Amzi 夾娃娃合夥");
+        defaultL.id = SHARED_LEDGER_ID;
         return {
-          currentLedgerId: defaultL.id,
-          ledgers: { [defaultL.id]: defaultL }
+          currentLedgerId: SHARED_LEDGER_ID,
+          ledgers: { [SHARED_LEDGER_ID]: defaultL }
         };
       }
       if (!data.currentLedgerId || !data.ledgers[data.currentLedgerId]) {
-        data.currentLedgerId = Object.keys(data.ledgers)[0];
+        data.currentLedgerId = data.ledgers[SHARED_LEDGER_ID]
+          ? SHARED_LEDGER_ID
+          : Object.keys(data.ledgers)[0];
+      } else if (data.ledgers[SHARED_LEDGER_ID]) {
+        data.currentLedgerId = SHARED_LEDGER_ID;
       }
       Object.values(data.ledgers).forEach(ledger => {
         if (!ledger.partnerA) ledger.partnerA = "Amzi";
@@ -799,7 +806,7 @@
     }
 
     function getFirestoreUrl() {
-      const ledgerId = appState.currentLedgerId || "default";
+      const ledgerId = appState.currentLedgerId || SHARED_LEDGER_ID;
       return `https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/default/documents/ledgers/${ledgerId}`;
     }
 
